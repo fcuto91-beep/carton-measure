@@ -1,75 +1,94 @@
 import streamlit as st 
 import cv2 
-import numpy as np
+import numpy as np 
+from PIL import Image
 
-st.set_page_config(page_title="로터리카토너 단상자 자동 측정", layout="centered")
+st.set_page_config(page_title="단상자 수동/정밀 측정기", layout="centered")
 
-st.title("📦 단상자 자동 측정 & 세팅기") 
-st.write("베이스판 위에 단상자를 올리고 사진을 찍거나 올려주세요.")
+st.title("📦 단상자 포인트 정밀 측정기") 
+st.caption("고화질 사진을 올린 후, 원하는 측정 포인트(두 점)를 지정하여 거리를 계산합니다.")
 
-st.sidebar.header("⚙️ 기본 설정") 
-marker_size_mm = st.sidebar.number_input("마커 한 변 크기 (mm)", value=40.0, step=1.0) 
-clearance = st.sidebar.number_input("매거진 여유 공차 (mm)", value=1.5, step=0.5)
+# 1. 사이드바 설정 
+st.sidebar.header("⚙️ 기준 설정") 
+marker_size_mm = st.sidebar.number_input("ArUco 마커 한 변 크기 (mm)", value=40.0, step=1.0) 
+clearance = st.sidebar.number_input("추가 여유 공차 (mm)", value=1.5, step=0.5)
 
-img_file = st.camera_input("📷 단상자 촬영하기")
+# 2. 사진 업로드 (촬영 대신 폰 앨범/파일 선택) 
+uploaded_file = st.file_uploader("📷 단상자 사진 업로드 (고화질 사진 선택)", type=["jpg", "jpeg", "png"])
 
-if img_file is not None: 
-    file_bytes = np.asarray(bytearray(img_file.read()), dtype=np.uint8) 
-    img = cv2.imdecode(file_bytes, 1) 
+if uploaded_file is not None: 
+    # 이미지 로드 
+    file_bytes = np.asarray(bytearray(uploaded_file.read()), dtype=np.uint8) 
+    img = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR) 
+    h, w = img.shape[:2] 
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
+    # 3. ArUco 마커 인식 및 스케일(mm/px) 계산 
     aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50) 
     parameters = cv2.aruco.DetectorParameters() 
     detector = cv2.aruco.ArucoDetector(aruco_dict, parameters) 
     corners, ids, _ = detector.detectMarkers(gray)
 
     if ids is not None and len(ids) >= 1: 
-        marker_perimeters = [cv2.arcLength(c, True) for c in corners] 
-        avg_perimeter_px = np.mean(marker_perimeters) 
-        px_to_mm = (marker_size_mm * 4) / avg_perimeter_px
+        # 검출된 마커 둘레 기준 스케일 산출 
+        perimeters = [cv2.arcLength(c, True) for c in corners] 
+        avg_perimeter = np.mean(perimeters) 
+        px_to_mm = (marker_size_mm * 4) / avg_perimeter
 
-        mask_markers = np.zeros_like(gray) 
-        for c in corners: 
-            cv2.fillPoly(mask_markers, [np.int32(c)], 255)
+        st.success(f"✅ 마커 {len(ids)}개 인식 완료! (스케일: 1px = {px_to_mm:.4f} mm)")
 
-        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV) 
-        lower_green = np.array([35, 30, 30]) 
-        upper_green = np.array([85, 255, 255]) 
-        green_mask = cv2.inRange(hsv, lower_green, upper_green)
+        # 4. 측정 모드 선택 
+        st.markdown("---") 
+        st.subheader("📍 측정 포인트 지정") 
+        st.write("사진 상에서 측정하고 싶은 부위의 **시작점과 끝점 비율(0~100%)**을 슬라이더로 조절하세요.")
 
-        carton_mask = cv2.bitwise_not(green_mask) 
-        carton_mask = cv2.bitwise_and(carton_mask, cv2.bitwise_not(mask_markers))
+        # 마커 표시 시각화 
+        display_img = img.copy() 
+        cv2.aruco.drawDetectedMarkers(display_img, corners, ids)
 
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)) 
-        carton_mask = cv2.morphologyEx(carton_mask, cv2.MORPH_OPEN, kernel) 
-        carton_mask = cv2.morphologyEx(carton_mask, cv2.MORPH_CLOSE, kernel)
+        col1, col2 = st.columns(2) 
+        with col1: 
+            st.markdown("**[포인트 1: 시작점]**") 
+            p1_x = st.slider("점 1 가로 (X %)", 0, 100, 30) 
+            p1_y = st.slider("점 1 세로 (Y %)", 0, 100, 50) 
+        with col2: 
+            st.markdown("**[포인트 2: 끝점]**") 
+            p2_x = st.slider("점 2 가로 (X %)", 0, 100, 70) 
+            p2_y = st.slider("점 2 세로 (Y %)", 0, 100, 50)
+ 
+        # 픽셀 좌표 변환 
+        pt1 = (int(w * p1_x / 100), int(h * p1_y / 100)) 
+        pt2 = (int(w * p2_x / 100), int(h * p2_y / 100))
 
-        contours, _ = cv2.findContours(carton_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        # 두 점 사이 픽셀 거리 및 mm 환산 
+        dist_px = np.sqrt((pt2[0] - pt1[0])**2 + (pt2[1] - pt1[1])**2) 
+        dist_mm = dist_px * px_to_mm
 
-        if contours: 
-            c_max = max(contours, key=cv2.contourArea) 
-            x, y, w, h = cv2.boundingRect(c_max)
+        # 가로/세로 성분별 길이 
+        dx_mm = abs(pt2[0] - pt1[0]) * px_to_mm 
+        dy_mm = abs(pt2[1] - pt1[1]) * px_to_mm
 
-            width_mm = w * px_to_mm 
-            height_mm = h * px_to_mm 
-            magazine_width = width_mm + clearance
+        # 이미지 위에 측정 선과 점 그리기 
+        cv2.line(display_img, pt1, pt2, (0, 0, 255), max(2, int(w/500))) 
+        cv2.circle(display_img, pt1, max(5, int(w/200)), (255, 0, 0), -1) 
+        cv2.circle(display_img, pt2, max(5, int(w/200)), (0, 255, 0), -1)
 
-            st.success("✅ 측정이 완료되었습니다!")
+        # 결과 출력 
+        st.markdown("---") 
+        st.subheader("📏 측정 결과") 
+        m_col1, m_col2, m_col3 = st.columns(3) 
+        with m_col1: 
+            st.metric("직선 거리", f"{dist_mm:.1f} mm") 
+        with m_col2: 
+            st.metric("가로 성분(ΔX)", f"{dx_mm:.1f} mm") 
+        with m_col3: 
+            st.metric("세로 성분(ΔY)", f"{dy_mm:.1f} mm")
 
-            col1, col2 = st.columns(2) 
-            with col1: 
-                st.metric("펼친 단상자 폭 (W)", f"{width_mm:.1f} mm") 
-            with col2: 
-                st.metric("펼친 단상자 길이 (L)", f"{height_mm:.1f} mm")
+        st.info(f"👉 **추천 가이드 폭(여유 공차 {clearance}mm 포함):** **`{dist_mm + clearance:.1f} mm`**")
 
-            st.markdown("---") 
-            st.subheader("🔧 추천 카토너 세팅값") 
-            st.info(f"👉 **매거진 가이드 세팅 폭:** **`{magazine_width:.1f} mm`** (여유 공차 {clearance}mm 포함)")
+        # 결과 이미지 표시 
+        res_rgb = cv2.cvtColor(display_img, cv2.COLOR_BGR2RGB) 
+        st.image(res_rgb, caption="파란점 = 시작점 / 초록점 = 끝점", use_container_width=True)
 
-            cv2.rectangle(img, (x, y), (x + w, y + h), (0, 0, 255), 3) 
-            result_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB) 
-            st.image(result_rgb, caption="검출된 단상자 영역", use_container_width=True) 
-        else: 
-            st.error("단상자 윤곽선을 찾지 못했습니다. 조명이나 위치를 확인해 주세요.") 
     else: 
-        st.error("ArUco 마커를 인식하지 못했습니다. 모서리가 잘 보이도록 촬영해 주세요.") 
+        st.error("ArUco 마커를 인식하지 못했습니다. 모서리 마커 4개가 또렷하게 나온 고화질 사진을 올려주세요.") 
