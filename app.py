@@ -16,7 +16,8 @@ if uploaded_file is None:
 
 file_bytes = np.asarray(bytearray(uploaded_file.read()), dtype=np.uint8)
 img_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
-h_orig, w_orig = img_bgr.shape[:2]
+h_orig = img_bgr.shape[0]
+w_orig = img_bgr.shape[1]
 gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
 
 aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
@@ -30,19 +31,17 @@ if ids is None or len(ids) == 0:
 
 perimeters = [cv2.arcLength(c, True) for c in corners]
 avg_perimeter = np.mean(perimeters)
-orig_px_to_mm = (marker_size_mm * 4) / avg_perimeter
+orig_px_to_mm = (marker_size_mm * 4.0) / avg_perimeter
 
-st.success(f"✅ 마커 {len(ids)}개 완벽 인식 (1px = {orig_px_to_mm:.4f} mm)")
+st.success(f"✅ 마커 {len(ids)}개 인식 완료 (1px = {orig_px_to_mm:.4f} mm)")
 
-st.subheader("📍 측정 위치 맞추기")
+st.subheader("📍 측정 포인트 맞추기")
 c1, c2 = st.columns(2)
 with c1:
     st.markdown("**[시작점 1]**")
-    p1_x = st.slider("1번 가로 (%)", 0.0, 100.0, 30.0, step=0.2)
-    p1_y = st.slider("1번 세로 (%)", 0.0, 100.0, 50.0, step=0.2)
+    p1_x = st.slider("1번 가로 %", 0.0, 100.0, 30.0, step=0.2)
+    p1_y = st.slider("1번 세로 %", 0.0, 100.0, 50.0, step=0.2)
 with c2:
     st.markdown("**[끝점 2]**")
-    p2_x = st.slider("2번 가로 (%)", 0.0, 100.0, 70.0, step=0.2)
-    p2_y = st.slider("2번 세로 (%)", 0.0, 100.0, 50.0, step=0.2)
-
-pt1 = (int(w_orig * p1_x / 100
+    p2_x = st.slider("2번 가로 %", 0.0, 100.0, 70.0, step=0.2)
+    p2_y = st.slider("2번 세로 %", 0.0, 100.0, 50.0, step=
