@@ -4,9 +4,10 @@ import numpy as np
 from PIL import Image
 from streamlit_image_coordinates import streamlit_image_coordinates
 
-st.set_page_config(page_title="단상자 정밀 측정기", layout="centered")
-st.title("📦 단상자 줌 & 정밀 측정기")
+st.set_page_config(page_title="단상자 초정밀 측정기", layout="centered")
+st.title("📦 단상자 초정밀 줌 측정기")
 
+# 기준 설정 (사이드바)
 marker_size_mm = st.sidebar.number_input("마커 한 변 크기 (mm)", value=40.0, step=1.0)
 clearance = st.sidebar.number_input("추가 여유 공차 (mm)", value=1.5, step=0.5)
 
@@ -24,33 +25,34 @@ img_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
 h_orig, w_orig = img_bgr.shape[:2]
 gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
 
-# 마커 인식률 극대화 파라미터 적용 (반사/그림자 대응)
+# ArUco 마커 검출 (4개 모서리 완벽 인식용 파라미터)
 aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
 parameters = cv2.aruco.DetectorParameters()
-parameters.adaptiveThreshWinSizeMin = 3
-parameters.adaptiveThreshWinSizeMax = 23
-parameters.adaptiveThreshWinSizeStep = 10
 parameters.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-
 detector = cv2.aruco.ArucoDetector(aruco_dict, parameters)
 corners, ids, _ = detector.detectMarkers(gray)
 
 if ids is None or len(ids) == 0:
-    st.error("⚠️ ArUco 마커를 인식하지 못했습니다. 조명 반사를 줄여 다시 촬영해 주세요.")
+    st.error("⚠️ ArUco 마커를 인식하지 못했습니다. 네 모서리 마커가 가려지지 않게 촬영해 주세요.")
     st.stop()
 
-# 인식된 마커 기반 서브픽셀 정밀 스케일 계산
+# 정밀 스케일 계산 (검출된 모든 마커 둘레 평균)
 perimeters = [cv2.arcLength(c, True) for c in corners]
 avg_perimeter = np.mean(perimeters)
 orig_px_to_mm = (marker_size_mm * 4) / avg_perimeter
 
-st.success(f"✅ 마커 {len(ids)}개 인식 완료 (1px = {orig_px_to_mm:.4f} mm)")
+st.success(f"✅ 마커 {len(ids)}개 완벽 인식 (1px = {orig_px_to_mm:.4f} mm)")
 
-# 확대 배율 선택
-st.write("🔍 **사진 확대 배율:**")
-zoom_level = st.radio("배율", [1.0, 1.5, 2.0, 2.5], index=0, horizontal=True, label_visibility="collapsed")
+# 확대 배율 설정 (1배부터 최대 5배까지 확대)
+st.write("🔍 **사진 확대 배율 선택 (정밀 타격용):**")
+zoom_level = st.select_slider(
+    "배율 조절",
+    options=[1.0, 1.5, 2.0, 3.0, 4.0, 5.0],
+    value=2.0,
+    format_func=lambda x: f"{x:.1f}배"
+)
 
-base_w = 350
+base_w = 360
 disp_w = int(base_w * zoom_level)
 scale = disp_w / float(w_orig)
 disp_h = int(h_orig * scale)
@@ -58,13 +60,13 @@ disp_h = int(h_orig * scale)
 annotated = cv2.resize(img_bgr, (disp_w, disp_h))
 cv2.aruco.drawDetectedMarkers(annotated, [c * scale for c in corners], ids)
 
-# 초정밀 십자선 (중심 1px 타격)
+# 초미세 십자선 (1픽셀 두께)
 for i, pt in enumerate(st.session_state.pts):
     cx = int(pt[0] * scale)
     cy = int(pt[1] * scale)
     color = (255, 50, 50) if i == 0 else (50, 255, 50)
-    cv2.line(annotated, (cx - 10, cy), (cx + 10, cy), color, 1)
-    cv2.line(annotated, (cx, cy - 10), (cx, cy + 10), color, 1)
+    cv2.line(annotated, (cx - 12, cy), (cx + 12, cy), color, 1)
+    cv2.line(annotated, (cx, cy - 12), (cx, cy + 12), color, 1)
     cv2.circle(annotated, (cx, cy), 2, color, -1)
 
 if len(st.session_state.pts) == 2:
@@ -72,48 +74,5 @@ if len(st.session_state.pts) == 2:
     p2 = (int(st.session_state.pts[1][0] * scale), int(st.session_state.pts[1][1] * scale))
     cv2.line(annotated, p1, p2, (0, 0, 255), 1)
 
-if st.button("🔄 포인트 초기화 (다시 찍기)"):
-    st.session_state.pts = []
-    st.rerun()
-
-st.caption("👉 측정할 부위의 **시작점과 끝점을 차례로 터치**하세요.")
-
-pil_img = Image.fromarray(cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB))
-value = streamlit_image_coordinates(pil_img, key=f"zoom_{zoom_level}")
-
-if value is not None:
-    clicked_x = value["x"] / scale
-    clicked_y = value["y"] / scale
-    new_pt = (clicked_x, clicked_y)
-
-    if len(st.session_state.pts) == 0:
-        st.session_state.pts.append(new_pt)
-        st.rerun()
-    elif len(st.session_state.pts) == 1:
-        prev_pt = st.session_state.pts[0]
-        if np.hypot(new_pt[0] - prev_pt[0], new_pt[1] - prev_pt[1]) > (5 / scale):
-            st.session_state.pts.append(new_pt)
-            st.rerun()
-
-if len(st.session_state.pts) == 2:
-    p1 = st.session_state.pts[0]
-    p2 = st.session_state.pts[1]
-
-    dx_mm = abs(p2[0] - p1[0]) * orig_px_to_mm
-    dy_mm = abs(p2[1] - p1[1]) * orig_px_to_mm
-    diag_mm = np.hypot(p2[0] - p1[0], p2[1] - p1[1]) * orig_px_to_mm
-
-    st.markdown("---")
-    st.subheader("📏 측정 결과 (성분별 분리)")
-
-    col1, col2 = st.columns(2)
-    with col1:
-        st.metric("↔️ 수평 가로 폭 (ΔX)", f"{dx_mm:.1f} mm")
-        st.info(f"👉 **가로 가이드 세팅:** **`{dx_mm + clearance:.1f} mm`**")
-    with col2:
-        st.metric("↕️ 수직 세로 길이 (ΔY)", f"{dy_mm:.1f} mm")
-        st.info(f"👉 **세로 가이드 세팅:** **`{dy_mm + clearance:.1f} mm`**")
-
-    st.caption(f"*(대각선 직선 거리: {diag_mm:.1f} mm / 여유 공차 {clearance}mm 포함)*")
-elif len(st.session_state.pts) == 1:
-    st.warning("끝점을 한 번 더 터치해 주세요.")
+col_ctrl1, col_ctrl2 = st.columns([1, 1])
+with col_ctrl1:
