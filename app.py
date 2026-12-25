@@ -2,55 +2,104 @@ import streamlit as st
 import cv2
 import numpy as np
 
-st.set_page_config(page_title="단상자 정밀 측정기", layout="centered")
-st.title("📦 단상자 정밀 측정기")
+st.title("📦 단상자 정밀 측정")
 
-marker_size_mm = st.sidebar.number_input("마커 크기 (mm)", value=40.0)
-clearance = st.sidebar.number_input("여유 공차 (mm)", value=1.5)
+mm_val = 40.0
+clr = 1.5
 
-uploaded_file = st.file_uploader("📷 단상자 사진 업로드", type=["jpg", "jpeg", "png"])
+up = st.file_uploader(
+    "사진 업로드",
+    type=["jpg", "png"]
+)
 
-if uploaded_file is None:
-    st.info("단상자 사진을 먼저 올려주세요.")
+if up is None:
+    st.info("사진을 올려주세요.")
     st.stop()
 
-file_bytes = np.asarray(bytearray(uploaded_file.read()), dtype=np.uint8)
-img_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
-h_orig = img_bgr.shape[0]
-w_orig = img_bgr.shape[1]
-gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+b = np.asarray(
+    bytearray(up.read()),
+    dtype=np.uint8
+)
+img = cv2.imdecode(
+    b,
+    cv2.IMREAD_COLOR
+)
+h, w = img.shape[:2]
+gray = cv2.cvtColor(
+    img,
+    cv2.COLOR_BGR2GRAY
+)
 
-aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-parameters = cv2.aruco.DetectorParameters()
-detector = cv2.aruco.ArucoDetector(aruco_dict, parameters)
-corners, ids, _ = detector.detectMarkers(gray)
+ad = cv2.aruco.getPredefinedDictionary(
+    cv2.aruco.DICT_4X4_50
+)
+dp = cv2.aruco.DetectorParameters()
+det = cv2.aruco.ArucoDetector(ad, dp)
+c, ids, _ = det.detectMarkers(gray)
 
-if ids is None or len(ids) == 0:
-    st.error("⚠️ ArUco 마커를 인식하지 못했습니다.")
+if ids is None:
+    st.error("마커 미인식")
     st.stop()
 
-perimeters = [cv2.arcLength(c, True) for c in corners]
-avg_perimeter = np.mean(perimeters)
-orig_px_to_mm = (marker_size_mm * 4.0) / avg_perimeter
+perim = [
+    cv2.arcLength(i, True)
+    for i in c
+]
+px_mm = (mm_val * 4.0) / np.mean(perim)
+st.success(f"마커 {len(ids)}개 인식 완료")
 
-st.success(f"✅ 마커 {len(ids)}개 인식 완료 (1px = {orig_px_to_mm:.4f} mm)")
+st.write("---")
+st.write("📍 위치 맞추기 (%)")
 
-st.subheader("📍 측정 포인트 맞추기 (가로/세로 %)")
-p1_x = st.number_input("1번 점 가로 (%)", 0.0, 100.0, 30.0, 0.5)
-p1_y = st.number_input("1번 점 세로 (%)", 0.0, 100.0, 50.0, 0.5)
-p2_x = st.number_input("2번 점 가로 (%)", 0.0, 100.0, 70.0, 0.5)
-p2_y = st.number_input("2번 점 세로 (%)", 0.0, 100.0, 50.0, 0.5)
+c1, c2 = st.columns(2)
+with c1:
+    x1_p = st.number_input(
+        "1번 X%", 0.0, 100.0, 30.0, 0.5
+    )
+    y1_p = st.number_input(
+        "1번 Y%", 0.0, 100.0, 50.0, 0.5
+    )
+with c2:
+    x2_p = st.number_input(
+        "2번 X%", 0.0, 100.0, 70.0, 0.5
+    )
+    y2_p = st.number_input(
+        "2번 Y%", 0.0, 100.0, 50.0, 0.5
+    )
 
-x1 = int(w_orig * p1_x / 100.0)
-y1 = int(h_orig * p1_y / 100.0)
-x2 = int(w_orig * p2_x / 100.0)
-y2 = int(h_orig * p2_y / 100.0)
+p1 = (
+    int(w * x1_p / 100.0),
+    int(h * y1_p / 100.0)
+)
+p2 = (
+    int(w * x2_p / 100.0),
+    int(h * y2_p / 100.0)
+)
 
-pt1 = (x1, y1)
-pt2 = (x2, y2)
+dx = abs(p2[0] - p1[0]) * px_mm
+dy = abs(p2[1] - p1[1]) * px_mm
 
-draw_img = img_bgr.copy()
-cv2.aruco.drawDetectedMarkers(draw_img, corners, ids)
+st.write("---")
+st.metric("가로 실측 폭", f"{dx:.1f} mm")
+st.info(f"👉 가로 세팅값: {dx + clr:.1f} mm")
+st.metric("세로 실측 길이", f"{dy:.1f} mm")
+st.info(f"👉 세로 세팅값: {dy + clr:.1f} mm")
 
-cv2.drawMarker(draw_img, pt1, (255, 0, 0), cv2.MARKER_CROSS, 40, 3)
-cv2.drawMarker(draw_img, pt2, (0, 255, 0), cv2.MARKER_CROSS, 40,
+# 이미지 표시
+out = img.copy()
+cv2.aruco.drawDetectedMarkers(
+    out, c, ids
+)
+cv2.circle(out, p1, 15, (255, 0, 0), -1)
+cv2.circle(out, p2, 15, (0, 255, 0), -1)
+cv2.line(out, p1, p2, (0, 0, 255), 4)
+
+rgb = cv2.cvtColor(
+    out,
+    cv2.COLOR_BGR2RGB
+)
+st.image(
+    rgb,
+    caption="파란점: 1번 / 초록점: 2번",
+    use_container_width=True
+)
